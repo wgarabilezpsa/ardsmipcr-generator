@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Report Desk</title><link rel="stylesheet" href="/style.css"></head>
+<body><div id="app" v-cloak>
+<header><div class="bar"><a class="brand" href="#" @click.prevent="home('Workspace')"><span class="logo" aria-hidden="true">▤</span>Report Desk</a><nav v-if="user" aria-label="Main navigation"><button v-for="link in ['Workspace','Data entry']" :class="{active:page===link}" @click="home(link)">{{link}}</button></nav><button v-if="user" type="button" class="logout" @click="signOut" :disabled="saving">{{signingOut?'Signing out…':'Sign out'}}</button></div></header>
+<main>
+<p v-if="error" class="alert" role="alert">{{error}}</p><p v-if="notice" role="status" class="notice">{{notice}}</p>
+<p v-if="!ready" role="status">Opening workspace…</p>
+<form v-else-if="!user" class="auth" @submit.prevent="signIn">
+<h1>{{register?'Create an account':'Sign in'}}</h1><p>Access your work log and reports.</p>
+<label>Username<input required v-model="username" autocomplete="username" autocapitalize="none" maxlength="40" :pattern="register?'[a-zA-Z0-9_\\-]{3,40}':undefined"></label>
+<label>Password<input required v-model="password" type="password" :autocomplete="register?'new-password':'current-password'" :minlength="register?15:1" maxlength="256"></label>
+<small v-if="register">Use 3–40 letters, numbers, underscores, or hyphens for your username and at least 15 characters for your password.</small>
+<button class="primary" :disabled="saving">{{register?'Create account':'Sign in'}}</button>
+<button type="button" class="link" :disabled="saving" @click="register=!register;password='';error=''">{{register?'Use an existing account':'Create an account'}}</button></form>
+<template v-else-if="page==='Data entry'">
+<div class="intro"><h1>Data entry</h1><p>Log your tasks and reuse them when preparing a report.</p></div>
+<form @submit.prevent="saveEntry"><fieldset :disabled="saving"><legend>{{entry.id?'Edit entry':'New entry'}}</legend><div class="grid">
+<label>Date<input type="date" v-model="entry.date" required></label><label>Project<input v-model="entry.project" maxlength="200" required></label>
+<label>Module<input v-model="entry.module" maxlength="200" required></label><label>Tasks<textarea v-model="entry.tasks" maxlength="10000" required rows="3"></textarea></label>
+<label>Output<textarea v-model="entry.output" maxlength="10000" rows="2"></textarea></label>
+<label v-if="defaults.commitments.length">IPCR commitment (optional)<select v-model="entry.commitmentId"><option :value="null">Assign during review</option><option v-for="c in defaults.commitments.filter(c=>!c.project || c.project===entry.project || c.id===entry.commitmentId)" :key="c.id" :value="c.id">{{c.output || 'Untitled commitment'}}</option></select></label>
+<div class="grid"><label>Hours<input type="number" v-model="entry.hours" min="0" step="1"></label><label>Mins<input type="number" v-model="entry.mins" min="0" max="59" step="1"></label></div>
+<label>Impediments (optional)<textarea v-model="entry.impediments" maxlength="10000" rows="2" placeholder="What is blocking this work?"></textarea></label>
+</div><button class="primary entry-save">Save entry</button></fieldset></form>
+<h2>My entries</h2><div class="list"><p v-if="!entries.length">{{loading?'Loading entries…':'Your saved entries will appear here.'}}</p><button v-for="item in entries" :key="item.id" class="listrow" @click="editEntry(item)"><span><strong>{{item.project}} · {{item.module}}</strong><small>{{item.tasks}}</small></span><time>{{item.date}}</time></button></div>
+</template>
+<template v-else-if="page==='Accomplishment report'">
+<div class="toolbar"><button class="link" @click="home('Workspace')">Back to workspace</button></div>
+<div class="intro"><h1>Accomplishment report</h1><p>Choose the work dates to include in your Word document.</p></div>
+<form @submit.prevent="downloadAr"><fieldset :disabled="saving"><legend>Word export</legend><div class="grid">
+<label>From<input type="date" v-model="ar.from" :max="ar.to" required></label><label>Through<input type="date" v-model="ar.to" :min="ar.from" required></label>
+<label>Prepared by<input v-model="ar.author" maxlength="200" required></label><label>Position<input v-model="ar.position" maxlength="200"></label></div>
+<p role="status">{{loading?'Loading work entries…':arCount ? arCount + (arCount===1?' matching entry':' matching entries') : 'No entries match these dates.'}}</p>
+<button class="primary" :disabled="saving || loading || !arCount">{{saving?'Exporting…':'Export Word document'}}</button></fieldset></form>
+</template>
+<template v-else-if="page==='Daily stand-up'">
+<div class="toolbar"><button class="link" @click="home('Workspace')">Back to workspace</button></div>
+<div class="intro"><h1>Daily stand-up</h1></div>
+<div class="toolbar"><label class="meeting-date">View by date<input type="date" v-model="meetingDate" @change="manualCopy=null; notice=''"></label>
+<div v-if="meetingDate && !loading" class="copy-actions"><button v-for="(message,i) in messages" :key="i" class="primary" @click="copyDiscord(i)">{{messages.length===1?'Copy for Discord':'Copy part '+(i+1)+' of '+messages.length}}</button></div></div>
+<label v-if="manualCopy!==null && messages[manualCopy]">Discord message<textarea readonly rows="8" :value="messages[manualCopy]" @focus="$event.target.select()"></textarea></label>
+<p v-if="!meetingDate">Select a date to view your stand-up.</p>
+<article v-else class="dsm"><section v-for="part in liveSections" :key="part.title"><h2>{{part.title}}</h2><p v-if="!part.projects.length">None</p><div v-for="project in part.projects" :key="project.name"><h3><code>{{project.name}}</code></h3><div v-for="module in project.modules" :key="module.name" class="dsm-module"><strong>{{module.name}}</strong><ul><li v-for="(task,i) in module.tasks" :key="i">{{task}}</li></ul></div></div></section>
+</article>
+</template>
+<template v-else-if="!draft">
+<div class="intro"><h1>Report workspace</h1></div>
+<section v-if="page==='Workspace'"><div class="section-title"><h2>Report templates</h2><span>3 templates</span></div>
+<div class="cards"><article v-for="t in templates" :class="['card',t.color]">
+<div class="art" aria-hidden="true"><div class="paper back"></div><div class="paper front"><div class="miniheading"></div><div class="miniline"></div><div class="sheet" :class="t.id"><i v-for="n in 6"></i></div></div><span class="stamp">{{({accomplishment:'✓',standup:'≡',ipcr:'◎'})[t.id]}}</span></div>
+<div class="cardbody"><small>{{t.category}}</small><h3>{{t.name}}</h3><p>{{t.description}}</p><button class="use" @click="start(t)">{{t.id==='standup'?'View stand-up':t.id==='accomplishment'?'Export AR':'Export IPCR'}}</button></div>
+</article></div></section>
+</template>
+<template v-else-if="draft.version===2">
+<div class="toolbar"><button class="link" @click="home(page)">Back to {{page.toLowerCase()}}</button><div><button class="primary" :disabled="saving || issues.length || !draft.items.length" @click="downloadIpcr">Export final Excel</button></div></div>
+<h1>IPCR period review</h1>
+<p>Knowledge sharing is optional. Current weights: {{reviewCategories(draft).filter(c=>c.weight).map(c=>c.label+' '+Math.round(c.weight*100)+'%').join(', ')}}.</p>
+<fieldset :disabled="saving"><legend>Review period</legend><label>Report title<input v-model="draft.title"></label><div class="grid"><label>From<input type="date" v-model="draft.range.from"></label><label>Through<input type="date" v-model="draft.range.to"></label></div></fieldset>
+<fieldset :disabled="saving"><legend>Employee profile</legend>
+<details><summary>Employee and signatories</summary><div class="grid"><label v-for="(label,key) in profileLabels">{{label}}<input v-model="draft.profile[key]"></label></div></details>
+<details><summary>Reusable commitments and success indicators</summary>
+<fieldset v-for="(c,i) in draft.commitments" :key="c.id"><legend>{{c.output || 'New commitment'}}</legend><div class="grid">
+<label>Commitment<textarea v-model="c.output" maxlength="32767"></textarea></label><label>Success indicator<textarea v-model="c.target" maxlength="32767"></textarea></label>
+<label>Project<select v-model="c.project"><option value="">Any project</option><option v-if="c.project && !projects.includes(c.project)" :value="c.project">{{c.project}}</option><option v-for="name in projects" :key="name" :value="name">{{name}}</option></select></label><label>Category<select v-model="c.category"><option v-for="cat in categories" :value="cat.id">{{cat.label}}</option></select></label></div>
+<label class="source-pick"><input type="checkbox" :checked="c.includeInExport!==false" @change="c.includeInExport=$event.target.checked">Include this commitment even if no work entry is linked</label>
+<button :disabled="draft.items.some(item=>item.commitmentId===c.id)" @click="draft.commitments.splice(i,1)">Remove commitment</button></fieldset>
+<button @click="addCommitment">Add commitment</button></details>
+<button @click="saveDefaults">Save profile and reusable commitments</button></fieldset>
+<fieldset :disabled="saving"><legend>Work entries in this period</legend>
+<p v-if="!periodEntries.length">No entries match the selected dates.</p>
+<template v-else><label>Project<select v-model="selectedProject"><option value="">All projects</option><option v-for="name in projects" :key="name" :value="name">{{name}}</option></select></label>
+<label v-for="e in projectEntries" :key="e.id" class="source-pick"><input type="checkbox" :value="e.id" v-model="chosen" :disabled="draft.items.some(i=>i.sources.includes(e.id))"><span><strong>{{e.date}} · {{e.project}} / {{e.module}}</strong><br>{{e.output || 'Output missing in Data entry'}}</span></label>
+<button :disabled="!chosen.length" @click="addAccomplishments">Add selected entries to review</button></template></fieldset>
+<fieldset v-for="(item,i) in draft.items" :key="item.id" :disabled="saving"><legend>Accomplishment {{i+1}}</legend>
+<p>{{item.date}} · {{item.project}} / {{item.module}}</p>
+<label v-if="draft.commitments.length">Reusable commitment<select v-model="item.commitmentId"><option value="">Write for this accomplishment</option><option v-for="c in draft.commitments.filter(c=>!c.project || c.project===item.project || c.id===item.commitmentId)" :key="c.id" :value="c.id">{{c.output || 'Untitled commitment'}}</option></select></label>
+<div v-if="!item.commitmentId" class="grid"><label>Commitment<textarea v-model="item.commitment" maxlength="32767"></textarea></label><label>Success indicator<textarea v-model="item.indicator" maxlength="32767"></textarea></label></div>
+<p v-else>Success indicator: {{draft.commitments.find(c=>c.id===item.commitmentId)?.target || '—'}}</p>
+<label>Category<select :value="itemCategory(item,draft.commitments)" :disabled="!!item.commitmentId" @change="item.category=$event.target.value"><option v-for="c in categories" :value="c.id">{{c.id==='strategic'?'Knowledge sharing (Strategic Priority)':c.label}}</option></select></label>
+<label>Completion status<input v-model="item.completion" placeholder="e.g. 100% completed"></label>
+<p><strong>Actual accomplishment</strong><br>{{item.completion.trim() && item.actual ? accomplishmentText(item) : item.actual || 'Output missing in Data entry'}}</p>
+<div class="grid"><label v-for="(label,j) in ['Quantity','Quality','Timeliness']">{{label}} (optional)<select v-model="item.ratings[j]"><option value="">Unrated</option><option v-for="score in 5" :value="score">{{score}}</option></select></label></div>
+<label>Remarks<textarea v-model="item.remarks"></textarea></label><button @click="draft.items.splice(i,1)">Remove from review</button>
+</fieldset>
+<fieldset :disabled="saving"><legend>Comments and sign-off</legend><label>Comments and recommendations<textarea v-model="draft.comments"></textarea></label>
+<details><summary>Sign-off dates (optional)</summary><div class="grid"><label v-for="(label,key) in {ratee:'Ratee date',reviewed:'Reviewed by',approved:'Approved by',discussed:'Discussed with',assessed:'Assessed by',final:'Final rating by'}">{{label}}<input type="date" v-model="draft.signDates[key]"></label></div></details></fieldset>
+<details v-if="issues.length"><summary>Before final export ({{issues.length}})</summary><ul><li v-for="issue in issues">{{issue}}</li></ul></details>
+</template>
+</main></div><script type="module" src="/app.js"></script></body></html>

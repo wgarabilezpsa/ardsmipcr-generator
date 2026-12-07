@@ -1,0 +1,19 @@
+{
+  "name": "report-desk",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch server.mjs",
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0",
+    "proper-lockfile": "4.1.2",
+    "vue": "3.5.46",
+    "jszip": "3.10.2"
+  }
+}
