@@ -51,9 +51,9 @@ function discordText(text) {
   return text.replace(/[\\*_`~|<>\[\]]/g, '\\$&').replace(/@/g, '@\u200b')
 }
 
-export function discordMessages(sections) {
+export function discordMessages(sections, identity = '') {
   const messages = []
-  let message = ''
+  let message = discordText(identity)
   for (const { title, projects } of sections) {
     const heading = '**' + title + '**'
     let prefix = heading + '\n'

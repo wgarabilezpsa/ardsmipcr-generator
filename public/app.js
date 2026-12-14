@@ -1,6 +1,7 @@
 import { createApp, computed, ref, watch } from '/vue.js'
 import { discordMessages, previousDate, standupSections } from './generation.js'
 import { templates } from './templates.js'
+import { accountFields, accountProfile, accomplishmentProfile, ipcrEmployeeProfile } from './account-model.js'
 import { accomplishmentText, categories, finalIssues, initialSettings, itemCategory, makeItem, profileLabels, reviewCategories, suggest } from './ipcr-model.js'
 
 async function api(path, options) {
@@ -19,6 +20,7 @@ createApp({
     const notice = ref(''), error = ref('')
     const user = ref(null), ready = ref(false), register = ref(false)
     const username = ref(''), password = ref(''), entries = ref([])
+    const accountForm = ref(accountProfile())
     const defaults = ref(initialSettings())
     const chosen = ref([])
     const selectedProject = ref('')
@@ -76,8 +78,9 @@ createApp({
     const arCount = computed(() => entries.value.filter(e => e.date >= ar.value.from && e.date <= ar.value.to).length)
     function openAr(range, author) {
       const today = blankEntry().date
-      ar.value = { from: range?.from || today.slice(0, 8) + '01', to: range?.to || today,
-        author: author || user.value.username, position: 'Contract of Service Worker' }
+      const profile = accomplishmentProfile(user.value)
+      ar.value = { ...profile, from: range?.from || today.slice(0, 8) + '01', to: range?.to || today,
+        author: author || profile.author }
       home('Accomplishment report')
     }
     async function downloadAr() {
@@ -105,7 +108,8 @@ createApp({
       (item.date === meetingDate.value || item.date === previousDate(meetingDate.value))))
     const liveSections = computed(() => standupSections(meetingEntries.value.map(item =>
       [item.date, item.project, item.module, item.tasks, item.impediments]), meetingDate.value))
-    const messages = computed(() => discordMessages(liveSections.value))
+    const standupIdentity = computed(() => Object.values(accountProfile(user.value)).filter(Boolean).join(' · '))
+    const messages = computed(() => discordMessages(liveSections.value, standupIdentity.value))
     const manualCopy = ref(null)
     async function copyDiscord(index) {
       manualCopy.value = null
@@ -126,10 +130,23 @@ createApp({
       saving.value = true
       error.value = notice.value = ''
       try {
-        const session = await write(register.value ? 'register' : 'login', { username: username.value, password: password.value })
+        const credentials = { username: username.value, password: password.value }
+        const session = register.value ? await write('register', { ...credentials, ...accountForm.value }) : await write('login', credentials)
         password.value = ''
         user.value = session.user
         await refresh()
+      } catch (e) { error.value = e.message }
+      finally { saving.value = false }
+    }
+    async function saveAccount() {
+      if (saving.value) return
+      saving.value = true
+      error.value = notice.value = ''
+      try {
+        const session = await write('account', accountForm.value, 'PUT')
+        user.value = session.user
+        accountForm.value = accountProfile(session.user)
+        notice.value = 'Account profile saved.'
       } catch (e) { error.value = e.message }
       finally { saving.value = false }
     }
@@ -142,6 +159,7 @@ createApp({
         user.value = draft.value = manualCopy.value = null
         entries.value = chosen.value = []
         defaults.value = initialSettings()
+        accountForm.value = accountProfile()
         ar.value = {}
         resetEntry()
         username.value = password.value = original = ''
@@ -156,7 +174,8 @@ createApp({
     let entryOriginal = JSON.stringify(entry.value)
     function discard() {
       const dirty = draft.value ? JSON.stringify(draft.value) !== original :
-        page.value === 'Data entry' && JSON.stringify(entry.value) !== entryOriginal
+        (page.value === 'Data entry' && JSON.stringify(entry.value) !== entryOriginal) ||
+        (page.value === 'Account' && JSON.stringify(accountForm.value) !== JSON.stringify(accountProfile(user.value)))
       return !dirty || confirm('Discard unsaved changes?')
     }
     async function saveEntry() {
@@ -193,6 +212,7 @@ createApp({
     function home(target) {
       if (!user.value || saving.value || !discard()) return
       resetEntry()
+      if (target === 'Account') accountForm.value = accountProfile(user.value)
       page.value = target
       draft.value = null
       error.value = notice.value = ''
@@ -220,7 +240,8 @@ createApp({
       const quarterMonth = 1 + 3*Math.floor((Number(today.slice(5,7))-1)/3)
       const year = Number(today.slice(0,4))
       const range = {from:today.slice(0,5)+String(quarterMonth).padStart(2,'0')+'-01', to:new Date(Date.UTC(year,quarterMonth+2,0)).toISOString().slice(0,10)}
-      edit({ ...defaults.value, type:'ipcr', version:2, title:'IPCR '+range.from+' to '+range.to,
+      const profile = { ...defaults.value.profile, ...ipcrEmployeeProfile(user.value) }
+      edit({ ...defaults.value, profile, type:'ipcr', version:2, title:'IPCR '+range.from+' to '+range.to,
         range, items:[], comments:'', signDates:{} })
     }
     window.addEventListener('session-expired', () => { location.reload() }, { once: true })
@@ -228,7 +249,8 @@ createApp({
       user.value = session.user
       if (user.value) await refresh()
     }).catch(e => { error.value = e.message }).finally(() => { ready.value = true })
-    return { user, ready, register, username, password, signIn, signOut, entries, entry, saveEntry, editEntry, signingOut, meetingDate, liveSections, messages, copyDiscord, manualCopy,
+    return { user, ready, register, username, password, signIn, signOut, accountFields, accountForm, saveAccount,
+      entries, entry, saveEntry, editEntry, signingOut, meetingDate, liveSections, standupIdentity, messages, copyDiscord, manualCopy,
       defaults, categories, reviewCategories, itemCategory, profileLabels, accomplishmentText, chosen, periodEntries, projects, projectEntries, selectedProject, addCommitment, issues, addAccomplishments, saveDefaults, downloadIpcr,
       ar, arCount, downloadAr, templates, draft, page, saving, loading, notice, error, home, start }
   }

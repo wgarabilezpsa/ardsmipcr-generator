@@ -15,17 +15,22 @@ function wordLines(text) {
 }
 
 export async function exportAccomplishment(entries, options) {
-  const { from, to, author, position = '' } = options || {}
+  const { from, to, author, position = '', department = '' } = options || {}
   if (!validRange('accomplishment', from, to) || typeof author !== 'string' || !author.trim() ||
-      author.length > 200 || typeof position !== 'string' || position.length > 200) {
-    throw Object.assign(new Error('Enter your name and a valid reporting period.'), { status: 400 })
+      author.length > 200 || typeof position !== 'string' || position.length > 200 ||
+      typeof department !== 'string' || department.length > 200) {
+    throw Object.assign(new Error('Check your name, position, department, and reporting dates.'), { status: 400 })
   }
   const projects = new Map()
   const matches = entries.filter(e => e.date >= from && e.date <= to)
     .sort((a,b) => a.date.localeCompare(b.date) || a.project.localeCompare(b.project) || a.module.localeCompare(b.module))
   for (const entry of matches) {
-    if (!projects.has(entry.project)) projects.set(entry.project, [])
-    projects.get(entry.project).push(entry)
+    if (!projects.has(entry.project)) projects.set(entry.project, new Map())
+    const activities = projects.get(entry.project)
+    const output = (entry.output ?? '').replace(/\r\n?/g, '\n')
+    const key = JSON.stringify([entry.module, output])
+    if (!activities.has(key)) activities.set(key, { module: entry.module, output, entries: [] })
+    activities.get(key).entries.push(entry)
   }
   if (!projects.size) throw Object.assign(new Error('No work entries match these dates.'), { status: 400 })
   const zip = await JSZip.loadAsync(await readFile(template))
@@ -34,27 +39,44 @@ export async function exportAccomplishment(entries, options) {
   const rows = Array.from(document.matchAll(/<w:tr(?=[\s>])[\s\S]*?<\/w:tr>/g), match => match[0])
   const projectRow = rows.find(row => row.includes('{{PROJECT}}'))
   const taskRow = rows.find(row => row.includes('{{ACTIVITY}}'))
-  if (!projectRow || !taskRow || !document.includes(projectRow + taskRow)) throw new Error('Invalid accomplishment template.')
+  if (!projectRow || !taskRow?.includes('{{QTY}}') || !document.includes(projectRow + taskRow)) throw new Error('Invalid accomplishment template.')
   const content = []
   let totalMinutes = 0n
   let hasTime = false
-  for (const [project, projectEntries] of projects) {
+  for (const [project, activities] of projects) {
     content.push(projectRow.replace('{{PROJECT}}', () => xmlText(project)))
-    for (const entry of projectEntries) {
-      const activity = entry.module + ' — ' + dateFormat.format(new Date(entry.date))
-      const values = { ACTIVITY: xmlText(activity), OUTPUT: wordLines(entry.output ?? ''), REMARKS: wordLines(entry.tasks),
-        HOURS: String(entry.hours ?? ''), MINS: String(entry.mins ?? '') }
-      content.push(taskRow.replace(/\{\{(ACTIVITY|OUTPUT|HOURS|MINS|REMARKS)\}\}/g, (_, key) => values[key]))
-      if (entry.hours != null || entry.mins != null) {
+    for (const activity of activities.values()) {
+      const remarks = []
+      let minutes = 0n
+      let hasHours = false
+      let hasMinutes = false
+      for (const entry of activity.entries) {
+        const date = dateFormat.format(new Date(entry.date))
+        remarks.push(`${date} - ${entry.tasks}`)
+        hasHours ||= entry.hours != null
+        hasMinutes ||= entry.mins != null
+        minutes += BigInt(entry.hours ?? 0) * 60n + BigInt(entry.mins ?? 0)
+      }
+      const hours = minutes / 60n
+      const values = {
+        ACTIVITY: xmlText(activity.module), QTY: String(activity.entries.length), OUTPUT: wordLines(activity.output),
+        HOURS: hasHours || hours > 0n ? String(hours) : '', MINS: hasMinutes ? String(minutes % 60n) : '',
+        REMARKS: wordLines(remarks.join('\n'))
+      }
+      content.push(taskRow.replace(/\{\{(ACTIVITY|QTY|OUTPUT|HOURS|MINS|REMARKS)\}\}/g, (_, key) => values[key]))
+      if (hasHours || hasMinutes) {
         hasTime = true
-        totalMinutes += BigInt(entry.hours ?? 0) * 60n + BigInt(entry.mins ?? 0)
+        totalMinutes += minutes
       }
     }
   }
-  const fields = { AUTHOR: author.trim(), POSITION: position.trim(),
+  const name = author.trim()
+  const fields = { AUTHOR: name, PREPARED_BY: name.toUpperCase(), POSITION: position.trim(),
+    DEPARTMENT: department.trim() || 'Systems Development Division - ITDS',
+    SIGNATURE_DEPARTMENT: department.trim() || 'Systems Development Division',
     PERIOD: dateFormat.format(new Date(from)) + ' – ' + dateFormat.format(new Date(to)),
     TOTAL_HOURS: hasTime ? String(totalMinutes / 60n) : '', TOTAL_MINS: hasTime ? String(totalMinutes % 60n) : '' }
-  const filled = document.replace(/\{\{(AUTHOR|POSITION|PERIOD|TOTAL_HOURS|TOTAL_MINS)\}\}/g, (_, key) => xmlText(fields[key]))
+  const filled = document.replace(/\{\{(AUTHOR|PREPARED_BY|POSITION|DEPARTMENT|SIGNATURE_DEPARTMENT|PERIOD|TOTAL_HOURS|TOTAL_MINS)\}\}/g, (_, key) => xmlText(fields[key]))
     .replace(projectRow + taskRow, () => content.join(''))
   zip.file(path, filled)
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })

@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { templates } from './public/templates.js'
-import { authenticate, sessionUser } from './auth.mjs'
+import { accomplishmentProfile, ipcrEmployeeProfile } from './public/account-model.js'
+import { authenticate, checkAccountProfile, publicUser, sessionUser } from './auth.mjs'
 import { openStore } from './workbook.mjs'
 import { exportAccomplishment } from './accomplishment.mjs'
 import { checkReview, checkSettings, exportIpcr } from './ipcr.mjs'
@@ -15,6 +16,7 @@ const directory = resolve(process.env.REPORT_DATA_DIR || join(root, 'data'))
 await mkdir(directory, { recursive: true })
 const store = await openStore(directory)
 const staticFiles = new Map([
+  ['/account-model.js', ['public/account-model.js', 'text/javascript']],
   ['/ipcr-model.js', ['public/ipcr-model.js', 'text/javascript']],
   ['/generation.js', ['public/generation.js', 'text/javascript']],
   ['/', ['public/index.html', 'text/html']],
@@ -84,10 +86,16 @@ const server = http.createServer(async (req, res) => {
       if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail(415, 'Send application/json.')
     }
     const user = sessionUser(req)
-    if (path === '/api/session' && req.method === 'GET') return json(200, { user })
+    if (path === '/api/session' && req.method === 'GET') {
+      return json(200, { user: user ? publicUser(await store.accountById(user.id)) : null })
+    }
     const auth = /^\/api\/(register|login|logout)$/.exec(path)
     if (auth && req.method === 'POST') return json(200, await authenticate(auth[1], req, res, await body(req), store))
     if (!user) fail(401, 'Sign in to access your workspace.')
+    if (path === '/api/account' && req.method === 'PUT') {
+      const profile = checkAccountProfile(await body(req))
+      return json(200, { user: publicUser(await store.saveAccountProfile(user.id, profile)) })
+    }
     if (path === '/api/ipcr-settings') {
       const folder = join(directory,'workspaces',user.id)
       const file = join(folder,'ipcr-settings.json')
@@ -108,15 +116,22 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if(path==='/api/exports/ipcr' && req.method==='POST') {
-      const review=checkReview(await body(req),await store.entries(user.id),true)
+      const input = await body(req)
+      const [account, entries] = await Promise.all([store.accountById(user.id), store.entries(user.id)])
+      if (!account) fail(401, 'Sign in to access your workspace.')
+      const profile = { ...ipcrEmployeeProfile(account), ...input?.profile }
+      const review=checkReview({ ...input, profile },entries,true)
       const bytes=await exportIpcr(review)
       res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         'Content-Disposition':'attachment; filename="IPCR_'+review.range.from+'_'+review.range.to+'.xlsx"','Cache-Control':'no-store'})
       return res.end(bytes)
     }
     if (path === '/api/exports/accomplishment' && req.method === 'POST') {
-      const options = await body(req)
-      const bytes = await exportAccomplishment(await store.entries(user.id), options)
+      const input = await body(req)
+      const [account, entries] = await Promise.all([store.accountById(user.id), store.entries(user.id)])
+      if (!account) fail(401, 'Sign in to access your workspace.')
+      const options = { ...accomplishmentProfile(account), ...input }
+      const bytes = await exportAccomplishment(entries, options)
       res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'Content-Disposition': 'attachment; filename="AR_' + options.from + '_' + options.to + '.docx"', 'Cache-Control': 'no-store' })
       return res.end(bytes)

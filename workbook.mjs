@@ -3,11 +3,13 @@ import lockfile from 'proper-lockfile'
 import { randomUUID } from 'node:crypto'
 import { readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { accountFields } from './public/account-model.js'
 
 const columns = {
-  Users: ['id', 'username', 'salt', 'hash'],
+  Users: ['id', 'username', 'salt', 'hash', ...Object.keys(accountFields)],
   Entries: ['id', 'userId', 'date', 'project', 'module', 'tasks', 'updatedAt', 'impediments', 'output', 'hours', 'mins', 'commitmentId']
 }
+const legacyColumnCounts = { Users: [4], Entries: [7, 8, 11] }
 
 async function files(folder) {
   try { return (await readdir(folder)).filter(name => name.endsWith('.json')) }
@@ -50,19 +52,21 @@ export async function openStore(directory) {
     const bytes = await readFile(filename)
     const book = new ExcelJS.Workbook()
     await book.xlsx.load(bytes)
+    let upgraded = false
     for (const [name, keys] of Object.entries(columns)) {
       const sheet = book.getWorksheet(name)
-      if (upgrade && name === 'Entries' && [7, 8, 11].includes(sheet?.columnCount) &&
+      if (upgrade && legacyColumnCounts[name].includes(sheet?.columnCount) &&
           keys.slice(0,sheet.columnCount).every((key,i) => sheet.getCell(1,i+1).value === key)) {
         for (const key of keys.slice(sheet.columnCount)) {
           const column = sheet.getColumn(keys.indexOf(key) + 1)
           column.header = key
           column.width = ['hours','mins'].includes(key) ? 12 : 48
         }
-        await persist(book)
+        upgraded = true
       }
       if (!sheet || keys.some((key,i) => sheet.getCell(1,i+1).value !== key)) throw new Error('Invalid workbook headers in ' + name)
     }
+    if (upgraded) await persist(book)
     return book
   }
   async function persist(book) {
@@ -101,10 +105,22 @@ export async function openStore(directory) {
     async account(username) {
       return rows(await load(), 'Users').find(r => r.value.username === username)?.value
     },
+    async accountById(userId) {
+      return rows(await load(), 'Users').find(r => r.value.id === userId)?.value
+    },
     createAccount(account) {
       return update(book => {
         if (rows(book,'Users').some(r => r.value.username === account.username)) throw Object.assign(new Error('Choose another username.'), { status: 409 })
         book.getWorksheet('Users').addRow(columns.Users.map(key => account[key]))
+      })
+    },
+    saveAccountProfile(userId, profile) {
+      return update(book => {
+        const existing = rows(book, 'Users').find(r => r.value.id === userId)
+        if (!existing) throw Object.assign(new Error('Account not found.'), { status: 404 })
+        const account = { ...existing.value, ...profile }
+        book.getWorksheet('Users').getRow(existing.number).values = columns.Users.map(key => account[key])
+        return account
       })
     },
     async entries(userId) {

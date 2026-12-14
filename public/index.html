@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Report Desk</title><link rel="stylesheet" href="/style.css"></head>
 <body><div id="app" v-cloak>
-<header><div class="bar"><a class="brand" href="#" @click.prevent="home('Workspace')"><span class="logo" aria-hidden="true">▤</span>Report Desk</a><nav v-if="user" aria-label="Main navigation"><button v-for="link in ['Workspace','Data entry']" :class="{active:page===link}" @click="home(link)">{{link}}</button></nav><button v-if="user" type="button" class="logout" @click="signOut" :disabled="saving">{{signingOut?'Signing out…':'Sign out'}}</button></div></header>
+<header><div class="bar"><a class="brand" href="#" @click.prevent="home('Workspace')"><span class="logo" aria-hidden="true">▤</span>Report Desk</a><nav v-if="user" aria-label="Main navigation"><button v-for="link in ['Workspace','Data entry','Account']" :class="{active:page===link}" @click="home(link)">{{link}}</button></nav><button v-if="user" type="button" class="logout" @click="signOut" :disabled="saving">{{signingOut?'Signing out…':'Sign out'}}</button></div></header>
 <main>
 <p v-if="error" class="alert" role="alert">{{error}}</p><p v-if="notice" role="status" class="notice">{{notice}}</p>
 <p v-if="!ready" role="status">Opening workspace…</p>
@@ -10,8 +10,15 @@
 <label>Username<input required v-model="username" autocomplete="username" autocapitalize="none" maxlength="40" :pattern="register?'[a-zA-Z0-9_\\-]{3,40}':undefined"></label>
 <label>Password<input required v-model="password" type="password" :autocomplete="register?'new-password':'current-password'" :minlength="register?15:1" maxlength="256"></label>
 <small v-if="register">Use 3–40 letters, numbers, underscores, or hyphens for your username and at least 15 characters for your password.</small>
+<template v-if="register"><label v-for="(label,key) in accountFields" :key="key">{{label}} (optional)<input v-model="accountForm[key]" maxlength="200"></label></template>
 <button class="primary" :disabled="saving">{{register?'Create account':'Sign in'}}</button>
 <button type="button" class="link" :disabled="saving" @click="register=!register;password='';error=''">{{register?'Use an existing account':'Create an account'}}</button></form>
+<template v-else-if="page==='Account'">
+<div class="intro"><h1>Account</h1><p>Set the details shown on your reports.</p></div>
+<form @submit.prevent="saveAccount"><fieldset :disabled="saving"><legend>Profile</legend><div class="grid">
+<label v-for="(label,key) in accountFields" :key="key">{{label}}<input v-model="accountForm[key]" maxlength="200"></label>
+</div><button class="primary entry-save" :disabled="saving">{{saving?'Saving…':'Save profile'}}</button></fieldset></form>
+</template>
 <template v-else-if="page==='Data entry'">
 <div class="intro"><h1>Data entry</h1><p>Log your tasks and reuse them when preparing a report.</p></div>
 <form @submit.prevent="saveEntry"><fieldset :disabled="saving"><legend>{{entry.id?'Edit entry':'New entry'}}</legend><div class="grid">
@@ -29,13 +36,14 @@
 <div class="intro"><h1>Accomplishment report</h1><p>Choose the work dates to include in your Word document.</p></div>
 <form @submit.prevent="downloadAr"><fieldset :disabled="saving"><legend>Word export</legend><div class="grid">
 <label>From<input type="date" v-model="ar.from" :max="ar.to" required></label><label>Through<input type="date" v-model="ar.to" :min="ar.from" required></label>
-<label>Prepared by<input v-model="ar.author" maxlength="200" required></label><label>Position<input v-model="ar.position" maxlength="200"></label></div>
+<label>Prepared by<input v-model="ar.author" maxlength="200" required></label><label>Position<input v-model="ar.position" maxlength="200"></label>
+<label>Department<input v-model="ar.department" maxlength="200" placeholder="Systems Development Division - ITDS"></label></div>
 <p role="status">{{loading?'Loading work entries…':arCount ? arCount + (arCount===1?' matching entry':' matching entries') : 'No entries match these dates.'}}</p>
 <button class="primary" :disabled="saving || loading || !arCount">{{saving?'Exporting…':'Export Word document'}}</button></fieldset></form>
 </template>
 <template v-else-if="page==='Daily stand-up'">
 <div class="toolbar"><button class="link" @click="home('Workspace')">Back to workspace</button></div>
-<div class="intro"><h1>Daily stand-up</h1></div>
+<div class="intro"><h1>Daily stand-up</h1><p v-if="standupIdentity">{{standupIdentity}}</p></div>
 <div class="toolbar"><label class="meeting-date">View by date<input type="date" v-model="meetingDate" @change="manualCopy=null; notice=''"></label>
 <div v-if="meetingDate && !loading" class="copy-actions"><button v-for="(message,i) in messages" :key="i" class="primary" @click="copyDiscord(i)">{{messages.length===1?'Copy for Discord':'Copy part '+(i+1)+' of '+messages.length}}</button></div></div>
 <label v-if="manualCopy!==null && messages[manualCopy]">Discord message<textarea readonly rows="8" :value="messages[manualCopy]" @focus="$event.target.select()"></textarea></label>
